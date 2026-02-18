@@ -1,2 +1,7 @@
 node_modules
 build
+# Ignore all files inside backend/data
+backend/data/*
+
+# But keep the folder itself
+!backend/data/.gitkeep
