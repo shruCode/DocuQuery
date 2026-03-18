@@ -1,10 +1,12 @@
 import fs from 'fs';
 import path from 'path';
-import { pipeline } from '@xenova/transformers';
+import { splitTextIntoChunks } from './utils/textSplitter.js';
+import { cosineSimilarity } from './utils/vectorUtils.js';
+import { generateEmbedding } from './services/embeddingService.js';
+import { processDocument, saveEmbeddings, loadEmbeddings } from "./services/documentService.js";
 
 export class RAGChatbot {
   constructor() {
-    this.embedder = null;
     this.chunks = [];
     this.embeddings = [];
   }
@@ -12,7 +14,7 @@ export class RAGChatbot {
   async initialize(filePath) {
     // Load the embedding model
     console.log("Loading embedding model...");
-    this.embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+    // this.embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
     
     // Generate embeddings file path
     const embeddingsPath = this.getEmbeddingsPath(filePath);
@@ -20,15 +22,21 @@ export class RAGChatbot {
     // Check if embeddings already exist
     if (fs.existsSync(embeddingsPath)) {
       console.log("Loading existing embeddings...");
-      const savedData = JSON.parse(fs.readFileSync(embeddingsPath, 'utf8'));
-      this.chunks = savedData.chunks;
-      this.embeddings = savedData.embeddings;
+   const data = loadEmbeddings(embeddingsPath);
+
+this.chunks = data.embeddings.map(item => item.text);
+this.embeddings = data.embeddings.map(item => item.embedding);
+     
     } else {
-      // Load and process the document
-      await this.loadAndProcessDocument(filePath);
-      
-      // Save embeddings
-      this.saveEmbeddings(embeddingsPath);
+      const data = await processDocument(filePath);
+
+    this.chunks = data.chunks;
+    this.embeddings = data.embeddings;
+
+    saveEmbeddings(embeddingsPath, this.chunks, this.embeddings);
+
+  
+
     }
   }
 
@@ -58,13 +66,13 @@ export class RAGChatbot {
       const text = fs.readFileSync(filePath, 'utf8');
       
       // Split text into chunks
-      this.chunks = this.splitTextIntoChunks(text);
+      this.chunks = splitTextIntoChunks(text);
       
       // Generate embeddings for each chunk
       console.log("Generating embeddings...");
       this.embeddings = [];
       for (const chunk of this.chunks) {
-        const embedding = await this.generateEmbedding(chunk);
+        const embedding = await generateEmbedding(chunk);
         this.embeddings.push(embedding);
       }
       
@@ -75,85 +83,87 @@ export class RAGChatbot {
     }
   }
 
-  splitTextIntoChunks(text, chunkSize = 500, overlap = 50) {
-    const chunks = [];
-    let startIndex = 0;
+  // splitTextIntoChunks(text, chunkSize = 500, overlap = 50) {
+  //   const chunks = [];
+  //   let startIndex = 0;
     
-    while (startIndex < text.length) {
-      let endIndex = Math.min(startIndex + chunkSize, text.length);
+  //   while (startIndex < text.length) {
+  //     let endIndex = Math.min(startIndex + chunkSize, text.length);
       
-      // Try to find a good break point
-      if (endIndex < text.length) {
-        const searchArea = text.substring(Math.max(endIndex - 100, startIndex), endIndex);
-        const lastSentenceBreak = Math.max(
-          searchArea.lastIndexOf('. '),
-          searchArea.lastIndexOf('.\n'),
-          searchArea.lastIndexOf('\n\n')
-        );
+  //     // Try to find a good break point
+  //     if (endIndex < text.length) {
+  //       const searchArea = text.substring(Math.max(endIndex - 100, startIndex), endIndex);
+  //       const lastSentenceBreak = Math.max(
+  //         searchArea.lastIndexOf('. '),
+  //         searchArea.lastIndexOf('.\n'),
+  //         searchArea.lastIndexOf('\n\n')
+  //       );
         
-        if (lastSentenceBreak !== -1) {
-          endIndex = Math.max(endIndex - 100, startIndex) + lastSentenceBreak + 2;
-        }
-      }
+  //       if (lastSentenceBreak !== -1) {
+  //         endIndex = Math.max(endIndex - 100, startIndex) + lastSentenceBreak + 2;
+  //       }
+  //     }
       
-      const chunk = text.substring(startIndex, endIndex).trim();
-      if (chunk) {
-        chunks.push(chunk);
-      }
+  //     const chunk = text.substring(startIndex, endIndex).trim();
+  //     if (chunk) {
+  //       chunks.push(chunk);
+  //     }
       
-      // Move start index with overlap
-      startIndex = Math.max(endIndex - overlap, startIndex + 1);
-    }
+  //     // Move start index with overlap
+  //     startIndex = Math.max(endIndex - overlap, startIndex + 1);
+  //   }
     
-    return chunks;
-  }
+  //   return chunks;
+  // }
 
-  async generateEmbedding(text) {
-    try {
-      const output = await this.embedder(text, { pooling: 'mean', normalize: true });
-      return {
-        text,
-        embedding: Array.from(output.data)
-      };
-    } catch (error) {
-      console.error("Error generating embedding:", error);
-      throw error;
-    }
-  }
+  // async generateEmbedding(text) {
+  //   try {
+  //     const output = await this.embedder(text, { pooling: 'mean', normalize: true });
+  //     return {
+  //       text,
+  //       embedding: Array.from(output.data)
+  //     };
+  //   } catch (error) {
+  //     console.error("Error generating embedding:", error);
+  //     throw error;
+  //   }
+  // }
 
-  cosineSimilarity(a, b) {
-    // Ensure vectors are of the same length
-    if (a.length !== b.length) {
-      throw new Error('Vectors must be of equal length');
-    }
+  // cosineSimilarity(a, b) {
+  //   // Ensure vectors are of the same length
+  //   if (a.length !== b.length) {
+  //     throw new Error('Vectors must be of equal length');
+  //   }
 
-    // Calculate dot product
-    const dotProduct = a.reduce((sum, a_i, i) => sum + a_i * b[i], 0);
+  //   // Calculate dot product
+  //   const dotProduct = a.reduce((sum, a_i, i) => sum + a_i * b[i], 0);
     
-    // Calculate magnitudes
-    const magnitudeA = Math.sqrt(a.reduce((sum, a_i) => sum + a_i * a_i, 0));
-    const magnitudeB = Math.sqrt(b.reduce((sum, b_i) => sum + b_i * b_i, 0));
+  //   // Calculate magnitudes
+  //   const magnitudeA = Math.sqrt(a.reduce((sum, a_i) => sum + a_i * a_i, 0));
+  //   const magnitudeB = Math.sqrt(b.reduce((sum, b_i) => sum + b_i * b_i, 0));
 
-    // Avoid division by zero
-    if (magnitudeA === 0 || magnitudeB === 0) {
-      return 0;
-    }
+  //   // Avoid division by zero
+  //   if (magnitudeA === 0 || magnitudeB === 0) {
+  //     return 0;
+  //   }
 
-    // Calculate cosine similarity
-    return dotProduct / (magnitudeA * magnitudeB);
-  }
+  //   // Calculate cosine similarity
+  //   return dotProduct / (magnitudeA * magnitudeB);
+  // }
 
   async findMostRelevantChunks(query, topK = 5) {
+     if (!this.embeddings || this.embeddings.length === 0) {
+    throw new Error("No embeddings found. Please upload or initialize documents first.");
+  }
     // Generate embedding for the query
-    const queryOutput = await this.embedder(query, { pooling: 'mean', normalize: true });
-    const queryEmbedding = Array.from(queryOutput.data);
+  const queryEmbedding = await generateEmbedding(query);
 
     // Calculate similarity scores
-    const similarities = this.embeddings.map((chunk, index) => ({
-      similarity: this.cosineSimilarity(queryEmbedding, chunk.embedding),
-      text: chunk.text,
-      index
-    }));
+    const similarities = this.embeddings.map((embedding, index) => ({
+  similarity: cosineSimilarity(queryEmbedding, embedding),
+  text: this.chunks[index],
+  index
+}))
 
     // Sort by similarity in descending order and take top K
     return similarities
